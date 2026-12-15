@@ -1,6 +1,6 @@
 # v2 — AI Workout Generator ("AI Coach")
 
-Status: **draft spec, no code written yet** · Branch: `feat/v2-ai-coach` · Conventions: see `CLAUDE.md`
+Status: **in progress** (done: `AIUsageLog`, `TokenBudgetGuard`, credit-exhausted handling; see `backend/apps/ai_coach/README.md`) · Branch: `feat/v2-ai-coach` · Conventions: see `CLAUDE.md`
 
 ## 0. Summary
 
@@ -148,7 +148,14 @@ Server-side checks after parsing: lengths and counts as above, `value` within 1�
   - `resp.output_parsed` present → validate (4.2), then `success`.
   - `status == "incomplete"` with reason `max_output_tokens` → `truncated`, **502 `AI_OUTPUT_TRUNCATED`**.
   - Refusal or missing parse → `invalid_output`, 422.
-  - Network, timeout or 5xx → `provider_error`, **502 `AI_PROVIDER_ERROR`**.
+  - Network, timeout, 5xx or an OpenAI rate limit (`rate_limit_exceeded`) → `provider_error`, **502 `AI_PROVIDER_ERROR`**.
+  - **Credit exhausted**: OpenAI answers 429 with error code `insufficient_quota` (`openai.RateLimitError` with `e.code == "insufficient_quota"`; check the attribute against the pinned SDK).
+    - It is settled as `provider_error` with `error_code = "INSUFFICIENT_QUOTA"`: 0 tokens, not counted as a generation.
+    - The response is **503 `AI_DISABLED`** instead of 502. The account runs on prepaid credit without auto-recharge, so retrying cannot succeed until the credit is topped up.
+    - **App-wide switch-off.** While an `INSUFFICIENT_QUOTA` row exists in the last `AI_CREDIT_EXHAUSTED_COOLDOWN_MINUTES` (default 30), `generate-program` answers 503 `AI_DISABLED` **before any work**, with no provider call and no reservation. `GET /quota/` reports `can_generate: false, blocking_reason: "AI_DISABLED"`, so the button is disabled for everyone instead of every user failing in turn.
+    - The check is derived from `AIUsageLog`: no extra state, it survives restarts and stays auditable.
+    - **Self-healing.** After the cooldown, the next request calls OpenAI again. If the credit was topped up it succeeds; otherwise a new `INSUFFICIENT_QUOTA` row restarts the cooldown. At worst one call per cooldown period hits OpenAI while the credit is empty.
+    - **Alert.** When the `INSUFFICIENT_QUOTA` row is the first one in the cooldown window, send one email to `ADMIN_EMAIL` (existing setting; Mailhog in dev) saying the credit is exhausted. There is at most one email per cooldown period.
   - `OPENAI_API_KEY` empty → **503 `AI_DISABLED`** before any work.
 - Prompt hygiene: no email or name in the prompt. Free-text `notes` is the only user-written input; it is wrapped in delimiters and labelled as data, not instructions. Prompt injection can at worst produce a bad but valid workout, because the output is schema-constrained and ids are validated.
 - Never log prompts or completions. Log only `AIUsageLog` fields.
@@ -206,6 +213,7 @@ Auth required, not throttled, no LLM call.
 }
 ```
 - `blocking_reason` is one of `USER_QUOTA_EXCEEDED`, `GLOBAL_DAILY_CAP_REACHED`, `AI_DISABLED` or `null`. Global token figures are never exposed.
+- `AI_DISABLED` covers both an empty `OPENAI_API_KEY` and an exhausted OpenAI credit (see 4.4); it takes precedence over the other reasons.
 - `resets_at` = oldest counted row in the window + 24h.
 
 ### `POST /api/ai/generate-program/`
@@ -305,8 +313,9 @@ New settings read from env in `core/settings.py`, also added to `.env.example`, 
 | `AI_MAX_PROMPT_TOKENS` | `1500` | L4 |
 | `AI_MAX_OUTPUT_TOKENS` | `1200` | L4 |
 | `AI_MAX_CATALOG_EXERCISES` / `AI_MIN_CATALOG_EXERCISES` | `25` / `4` | grounding |
-| `AI_PRICE_INPUT_PER_1M_USD` / `AI_PRICE_OUTPUT_PER_1M_USD` | none, must be set | `estimated_cost_usd`; take the values from OpenAI's pricing page at deploy time |
+| `AI_PRICE_INPUT_PER_1M_USD` / `AI_PRICE_OUTPUT_PER_1M_USD` | empty (optional) | Spend tracking only (`estimated_cost_usd`); no limit uses them. Unset → cost recorded as 0. **Decided:** the OpenAI account runs on prepaid credit without auto-recharge, so spend is already hard-capped by OpenAI. See `backend/apps/ai_coach/README.md`. |
 | `AI_DRAFT_TTL_HOURS` | `24` | draft expiry |
+| `AI_CREDIT_EXHAUSTED_COOLDOWN_MINUTES` | `30` | how long the app stays disabled after OpenAI reports `insufficient_quota` before trying again (4.4) |
 
 New dependencies: `openai`, `tiktoken` (pinned).
 
@@ -323,6 +332,7 @@ The OpenAI client is always mocked at `apps/ai_coach/llm.py`; CI never calls the
 - **L4**: catalog or notes pushing the prompt above 1500 → 400 `PROMPT_TOO_LARGE` and the mock is not called. Assert the mock received `max_output_tokens=1200`.
 - **Grounding**: the pre-filter respects goal and level. An unknown key or an id missing from the DB → 422 `AI_INVALID_OUTPUT`, with tokens logged. Bad `value` bounds or ungrouped climbing → 422.
 - **Outcomes**: truncated → 502 with status `truncated`; provider exception → 502 with `provider_error`; empty key → 503.
+- **Credit exhausted**: mocked `RateLimitError(code="insufficient_quota")` → 503 `AI_DISABLED` and a `provider_error` row with `INSUFFICIENT_QUOTA` and 0 tokens. During the cooldown, the next request is 503 with no provider call and no new row, and `GET /quota/` shows `AI_DISABLED` for every user. After the cooldown (row aged past it), the provider is called again. Exactly one admin email per cooldown. An OpenAI `rate_limit_exceeded` stays 502 and doesn't disable the app.
 - **Usage log**: real usage replaces the reservation; cost uses the configured prices.
 - **Save**: creates a private program with `owner`, `source=ai`, `ai_` slug, a valid `content` and both translations. Second save → 409. Expired draft → 410.
 - **Quota endpoint**: counts and `resets_at` are correct, and the call creates no log row.
