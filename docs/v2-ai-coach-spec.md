@@ -1,6 +1,6 @@
 # v2 — AI Workout Generator ("AI Coach")
 
-Status: **in progress** (done: P1–P5, `AIUsageLog`, `TokenBudgetGuard`, credit-exhausted handling, L1 throttling, `WorkoutGeneratorService` (grounding, prompts, schemas, OpenAI call, validation); see `backend/apps/ai_coach/README.md`) · Branch: `feat/v2-ai-coach` · Conventions: see `CLAUDE.md`
+Status: **in progress** (done: P1–P5, `AIUsageLog`, `TokenBudgetGuard`, credit-exhausted handling, L1 throttling, `WorkoutGeneratorService` (grounding, prompts, schemas, OpenAI call, validation), `AIProgramDraft` and the 3 endpoints; next: frontend; see `backend/apps/ai_coach/README.md`) · Branch: `feat/v2-ai-coach` · Conventions: see `CLAUDE.md`
 
 ## Diagrams
 

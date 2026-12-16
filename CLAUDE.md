@@ -63,6 +63,8 @@ All models inherit `AbstractBaseUUID` (UUID `id` pk) and `AbstractTimeStamped` (
 
 **ai_coach** (v2, see `docs/v2-ai-coach-spec.md` and `backend/apps/ai_coach/README.md`)
 - `AIUsageLog`: one row per generation attempt. FK `user` (`SET_NULL`, so tokens of deleted accounts keep counting globally), `model_name`, `prompt_tokens`, `completion_tokens`, `total_tokens`, `estimated_cost_usd`, `status` (`pending`/`success`/`invalid_output`/`truncated`/`provider_error`/`rejected`), `error_code`. It is the source of truth for every rolling-24h quota.
+- `AIProgramDraft`: generated workout kept server-side for `AI_DRAFT_TTL_HOURS` (24h). FK `user` (CASCADE), 1-1 `usage_log`, `language`, `request_params`, `payload` (texts + validated `content`), `expires_at`, `saved_program` (FK Program, null). `POST /api/ai/save-program/` only takes its id, so the client never sends workout content.
+- Endpoints (`apps/ai_coach/views.py`, under `/api/ai/`): `GET quota/`, `POST generate-program/` (throttled), `POST save-program/`; errors are `{code, detail}`.
 
 Choices live in each app's `choices.py`; enum names are pinned in `SPECTACULAR_SETTINGS` so generated TS types stay stable.
 
