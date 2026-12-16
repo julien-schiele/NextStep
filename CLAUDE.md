@@ -79,7 +79,8 @@ Choices live in each app's `choices.py`; enum names are pinned in `SPECTACULAR_S
   - AI Coach guardrails (`apps/ai_coach/`): `AIGenerationThrottleMixin` (5/min, 10/hour per user, history in the shared `DatabaseCache`), then `TokenBudgetGuard` (prompt ≤ 1500 tokens, global and per-user 24h token caps, 3 generations/day, switch-off when the OpenAI credit is exhausted). AI errors are `APIException`s with a stable `code` and a server-translated `detail`; `retry_after` is exposed as `wait`, so DRF sets `Retry-After`.
   - `ExerciseViewSet`: `IsAdminUser` only. `*/filters/` views, `users/create/`, `privacy/`: `AllowAny`.
   - `CurrentUserOnlyMixin` (`apps/tracking/mixins.py`): filters querysets by `user_field` (e.g. `user__id`, `user_program__user_id`) and raises `PermissionDenied` when a `user_program_id` URL kwarg isn't the caller's. Use it for any user-owned resource.
-  - `IsNotDemoUser` (`apps/users/permissions.py`): blocks `demo1..3@nextstep.com` on sensitive writes (password change/reset, session delete, account delete). Add it to new destructive endpoints.
+  - `IsNotDemoUser` (`apps/users/permissions.py`): blocks `demo1..3@nextstep.com` on sensitive writes (password change/reset, session delete, account delete). Add it to new destructive endpoints. `is_demo_user(user)` is the shared check.
+  - Demo accounts and the AI Coach: allowed to generate, with their own limits (`AI_DEMO_*`: 50 generations / 24h per account) and their own global token pool, so they never block real users. Full `seed_demo_data` deletes their AI programs.
 
 **Frontend (Next.js)**
 - Server pages: wrap the default export with `protectedPage(Page)` (`lib/auth/server.tsx`). It calls `GET /users/current/` via `fetchFromServer`; if that fails it redirects to `/{locale}/?showAuthDialog=true`, where `OpenAuthDialogFromQuery` opens the login dialog. Used by: `programs`, `programs/[id]`, `dashboard`, `profile`, `training`.

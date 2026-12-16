@@ -57,7 +57,7 @@ Reuse what already protects program details; add nothing new.
 - Header entry: `<ProtectedLink href="/ai-coach">` in `components/layout/HeaderLinks.tsx`, like `programs` and `dashboard`.
 - Server data via `fetchFromServer` (cookie forwarding + refresh), client mutations via `fetchFromClient`. No new auth code.
 
-**Demo accounts** (`demo1..3@nextstep.com`): see open decision D1. Default proposal: they may generate (quotas apply, global cap protects cost), and `seed_demo_data` deletes their `source=ai` programs on the weekly reset.
+**Demo accounts** (`demo1..3@nextstep.com`, decision D1, **done**): they may generate, with their own limits (50 generations and 100,000 tokens per account per 24h) and their own global pool (`AI_DEMO_GLOBAL_DAILY_TOKEN_LIMIT`, 100,000), so demo usage never blocks real users. The full `seed_demo_data` run (not `--tracking-only`) deletes their `source=ai` programs; `AIUsageLog` rows are kept.
 
 ---
 
@@ -371,7 +371,7 @@ The OpenAI client is always mocked at `apps/ai_coach/llm.py`; CI never calls the
 
 ## 11. Open decisions
 
-- **D1 — Demo accounts.** Proposal: generation allowed (quotas + global cap apply) and AI programs purged on the weekly reset. The alternative is `IsNotDemoUser` on `generate-program`, which hides the feature from recruiters using demo logins.
+- **D1 — Demo accounts. Decided:** generation allowed, 50 generations / 24h per demo account, with separate token limits and a separate global pool (100,000 tokens per account and for the 3 accounts together, configurable) so demo usage never blocks real users. Their AI programs are purged by the full `seed_demo_data` run only (the nightly `--tracking-only` run keeps them).
 - **D2 — Exercise metadata.** Appendix A is applied in `exercises.json`, still open for review. Every goal × level combination currently has at least 4 exercises; a test (`apps/programs/tests/test_exercise_metadata.py`) fails if an edit drops one below that minimum.
 - **D3 — AI programs in `GET /programs/`.** Proposal: shown to their owner with an "AI" tag. The alternative is detail-only access, through the dashboard and history.
 - **D4 — Model & pricing.** Before implementation, check that `gpt-5.4-mini` is available on the account, what reasoning-effort values it accepts, and its current per-token prices.
