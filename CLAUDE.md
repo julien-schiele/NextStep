@@ -12,7 +12,8 @@ NextStep/                     # parent repo: infra, CI, docs
 │   ├── apps/programs/        # Exercise, Program (+ services/program_validator.py, fixtures/, mgmt commands)
 │   ├── apps/tracking/        # UserProgram, UserProgramSession, UserProgramFeedback, CurrentUserOnlyMixin
 │   ├── apps/utils/           # abstract base models, auth/permission classes, Accept-Language middleware, PrivacyPolicy
-│   ├── specs/                # PlantUML diagrams (database.puml, sequence.puml, …)
+│   ├── apps/ai_coach/        # v2 AI Workout Generator: AIUsageLog, TokenBudgetGuard, throttles (README.md + specs/*.puml)
+│   ├── specs/                # PlantUML diagrams of the whole app (database.puml, sequence.puml, …)
 │   └── entrypoint.sh         # wait for DB → migrate → upsert fixtures → seed demo → compilemessages → run
 ├── frontend/                 # git SUBMODULE (NextStep_FE): Next 16, React 19, TS, Tailwind v4, next-intl
 │   ├── app/[locale]/         # all routes are locale-prefixed; (app)/ group = Header/Footer layout
@@ -42,8 +43,8 @@ All models inherit `AbstractBaseUUID` (UUID `id` pk) and `AbstractTimeStamped` (
 - `UserActionToken`: FK `user` (related `action_tokens`), `token` (UUID, unique), `expires_at`, `action` (e.g. RESET_PASSWORD).
 
 **programs**
-- `Exercise`: `resolution` (repetition/seconds), `practice_zone`, translated `name`/`description`, `slug` (auto from EN name, `_` separators), `image`, `gif`, `video`.
-- `Program`: `focus`, `level`, `focus_axes` (Postgres ArrayField), translated `name`/`description`/`realistic_if`/`not_realistic_if`, `slug`, `duration_days`, `is_public`, `content` (JSON blueprint: cycles → sessions → sequences of `{exercise: <slug>, value}`), `cycle_rhythm` (JSON). `save()` runs `ProgramDataValidator`.
+- `Exercise`: `resolution` (repetition/seconds), `practice_zone` (`everywhere`/`climbing_gym`), translated `name`/`description`, `slug` (auto from EN name, `_` separators), `image`, `gif`, `video`, `goals` (ArrayField of `Focus`) and `levels` (ArrayField of `Level`), GIN-indexed, used to pre-filter exercises for the AI Coach. No equipment: the catalog is bodyweight only.
+- `Program`: `focus`, `level`, `focus_axes` (Postgres ArrayField), translated `name`/`description`/`realistic_if`/`not_realistic_if`, `slug`, `duration_days`, `is_public`, `content` (JSON blueprint: cycles → sessions → sequences of `{exercise: <slug>, value}`), `cycle_rhythm` (JSON), `owner` (FK User, null = catalog) and `source` (`catalog`/`ai`). `save()` runs `ProgramDataValidator`. Use `Program.objects.visible_to(user)` (public **or** owned) wherever programs are listed, opened or enrolled in.
 - Exercises are referenced **by slug inside `Program.content`**, not by FK.
 
 **Workout = the training plan built from `Program.content`** (keep this name; there is no `Workout` model)
@@ -60,6 +61,9 @@ All models inherit `AbstractBaseUUID` (UUID `id` pk) and `AbstractTimeStamped` (
 - `UserProgramSession`: FK `user_program` (`sessions`), `cycle_count`, `session_in_cycle`, `session_snapshot` (JSON copy of the session), `rating` (null = not done; `completed` property). Unique on (user_program, cycle_count, session_in_cycle).
 - `UserProgramFeedback`: FK `user_program` (`feedbacks`), `usefulness`, `would_repeat`, `comment`.
 
+**ai_coach** (v2, see `docs/v2-ai-coach-spec.md` and `backend/apps/ai_coach/README.md`)
+- `AIUsageLog`: one row per generation attempt. FK `user` (`SET_NULL`, so tokens of deleted accounts keep counting globally), `model_name`, `prompt_tokens`, `completion_tokens`, `total_tokens`, `estimated_cost_usd`, `status` (`pending`/`success`/`invalid_output`/`truncated`/`provider_error`/`rejected`), `error_code`. It is the source of truth for every rolling-24h quota.
+
 Choices live in each app's `choices.py`; enum names are pinned in `SPECTACULAR_SETTINGS` so generated TS types stay stable.
 
 ## 3. Auth & permissions
@@ -69,7 +73,8 @@ Choices live in each app's `choices.py`; enum names are pinned in `SPECTACULAR_S
 - Tokens: access 10 min, refresh 2 days, rotated. `POST /api/token/` (`CookieTokenView`) sets cookies `_at` (access, **not** HttpOnly so SSR can read it) and `_rt` (refresh, HttpOnly) unless header `X-Client-Type: mobile`. `POST /api/token/refresh/` reads `_rt` from the cookie. `POST /api/logout/` deletes both.
 - Cookies: `secure = not DEBUG`, SameSite `Lax` in dev / `None` in prod; `CORS_ALLOW_CREDENTIALS = True`.
 - Patterns used:
-  - `ProgramViewSet.get_permissions()`: SAFE_METHODS → `IsAuthenticated`, writes → `IsAdminUser`; queryset limited to `is_public=True`. **This is what restricts program list/detail (`GET /api/programs/`, `/api/programs/{id}/`) to authenticated users.**
+  - `ProgramViewSet.get_permissions()`: SAFE_METHODS → `IsAuthenticated`, writes → `IsAdminUser`; queryset `Program.objects.visible_to(request.user)` (public + own AI programs; others' are 404). **This is what restricts program list/detail (`GET /api/programs/`, `/api/programs/{id}/`) to authenticated users.** Enrollment (`UserProgramSerializer.program`) and `ProgramFiltersView` use the same `visible_to`.
+  - AI Coach guardrails (`apps/ai_coach/`): `AIGenerationThrottleMixin` (5/min, 10/hour per user, history in the shared `DatabaseCache`), then `TokenBudgetGuard` (prompt ≤ 1500 tokens, global and per-user 24h token caps, 3 generations/day, switch-off when the OpenAI credit is exhausted). AI errors are `APIException`s with a stable `code` and a server-translated `detail`; `retry_after` is exposed as `wait`, so DRF sets `Retry-After`.
   - `ExerciseViewSet`: `IsAdminUser` only. `*/filters/` views, `users/create/`, `privacy/`: `AllowAny`.
   - `CurrentUserOnlyMixin` (`apps/tracking/mixins.py`): filters querysets by `user_field` (e.g. `user__id`, `user_program__user_id`) and raises `PermissionDenied` when a `user_program_id` URL kwarg isn't the caller's. Use it for any user-owned resource.
   - `IsNotDemoUser` (`apps/users/permissions.py`): blocks `demo1..3@nextstep.com` on sensitive writes (password change/reset, session delete, account delete). Add it to new destructive endpoints.
@@ -97,6 +102,9 @@ docker compose exec django python manage.py test --verbosity=2        # all test
 docker compose exec django python manage.py test apps.tracking        # one app
 docker compose exec django python manage.py makemessages -l fr -l es && \
   docker compose exec django python manage.py compilemessages
+# One app only: --ignore the other apps (see apps/ai_coach/README.md); check new entries for
+# "#, fuzzy": makemessages may pre-fill them with a wrong, similar translation.
+docker compose exec django python manage.py createcachetable   # shared cache (throttling); entrypoint runs it
 docker compose exec django python manage.py upsert_programs apps/programs/fixtures/fitness_programs.json
 docker compose exec django python manage.py seed_demo_data [--tracking-only]
 ```
@@ -134,3 +142,5 @@ CI (`.github/workflows/deploy.yml`) runs **only on `v*` tags**: Django tests (Py
 - Restrict HTTP verbs explicitly (`http_method_names`, explicit mixins) rather than exposing full `ModelViewSet` CRUD.
 - Prod: `DEBUG=False` via env, secure cookies, `SECURE_PROXY_SSL_HEADER`, CORS/CSRF origins from env, containers use `expose` not `ports`, Postgres has no public port.
 - `Program.content` must pass `ProgramDataValidator`; don't bypass `save()` with raw `update()` on content.
+- Never query programs with `Program.objects.filter(is_public=True)` or `.all()` in user-facing code: use `visible_to(user)` so private AI programs neither disappear for their owner nor leak to others.
+- AI Coach: never log prompts or completions (only `AIUsageLog` fields); `OPENAI_API_KEY` and `AI_*` settings come from env (`.env.example`).

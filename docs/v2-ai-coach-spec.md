@@ -1,6 +1,23 @@
 # v2 — AI Workout Generator ("AI Coach")
 
-Status: **in progress** (done: `AIUsageLog`, `TokenBudgetGuard`, credit-exhausted handling, L1 throttling + P5; see `backend/apps/ai_coach/README.md`) · Branch: `feat/v2-ai-coach` · Conventions: see `CLAUDE.md`
+Status: **in progress** (done: P1–P5, `AIUsageLog`, `TokenBudgetGuard`, credit-exhausted handling, L1 throttling; see `backend/apps/ai_coach/README.md`) · Branch: `feat/v2-ai-coach` · Conventions: see `CLAUDE.md`
+
+## Diagrams
+
+PlantUML files in `backend/apps/ai_coach/specs/` (render with the `plantuml-server` service on :8080 or an IDE plugin; UTF-8):
+
+| File | Shows |
+|---|---|
+| `sequence_generate_program.puml` | `POST /api/ai/generate-program/` end to end: auth, L1, validation, SQL grounding, L4/L2/L3 reservation, OpenAI outcomes, validation, settlement, draft |
+| `sequence_save_program.puml` | `POST /api/ai/save-program/`: draft lock, 404/409/410, private `Program` creation |
+| `sequence_quota.puml` | `GET /api/ai/quota/` and `blocking_reason` precedence |
+| `sequence_credit_exhausted.puml` | `insufficient_quota`: switch-off for everyone, single admin email, self-healing probe |
+| `activity_token_budget.puml` | `TokenBudgetGuard.reserve()` decision flow |
+| `state_ai_usage_log.puml` | `AIUsageLog.status` lifecycle and what counts as a generation |
+| `database_ai_coach.puml` | AI Coach tables and their links to `User`, `Program`, `Exercise`, `django_cache` |
+| `component_ai_coach.puml` | Components, implemented vs `<<planned>>` |
+
+The global schema `backend/specs/database.puml` includes the v2 fields and `AIUsageLog`.
 
 ## 0. Summary
 
@@ -16,10 +33,10 @@ Non-goals for v2: chat or multi-turn coaching, editing a generated workout, stre
 
 | # | Gap | Why it blocks v2 | Change |
 |---|---|---|---|
-| P1 | `Exercise` has no goal or level data (only `practice_zone`, `resolution`) | The required SQL pre-filter by goal/level is impossible | Add `goals` (ArrayField of `Focus`) and `levels` (ArrayField of `Level`) to `Exercise`, plus GIN indexes. Backfill `exercises.json` (proposal in Appendix A) and update `upsert_exercises`. **Decided: no equipment field.** The catalog is bodyweight only, so v2 has no equipment filter. |
-| P2 | `exercises.json` uses `practice_zone: "climbing_wall"` (6 exercises: Limit Boulder, Hollow Body, Lock-Off, Dyno, Mantle, Heel Hook), which is in neither `PracticeZone` nor the Pydantic `PracticeZoneLiteral` | Content built from these exercises fails `ProgramDataValidator` | **Decided:** `climbing_wall` is a data error. Replace **every** occurrence with `climbing_gym` in `exercises.json`, all 6 exercises included; no new choice. Program fixtures don't use it. `upsert_exercises` applies the fix on the next deploy. |
-| P3 | `Program` has no owner; `ProgramViewSet.get_queryset()` returns `is_public=True` only | A saved AI workout would be invisible at `/programs/{id}` | **Decided:** Add `Program.owner` (FK User, null = catalog, `on_delete=CASCADE`) and `Program.source` (`catalog`/`ai`, default `catalog`). Queryset becomes `Q(is_public=True) \| Q(owner=request.user)`. |
-| P4 | `UserProgramSerializer.program` accepts any `Program` id | Once private programs exist, a user could enroll in someone else's | **Decided:** Limit the field's queryset to `Q(is_public=True) \| Q(owner=request.user)`. `ProgramFiltersView` should apply the same filter. |
+| P1 | `Exercise` has no goal or level data (only `practice_zone`, `resolution`) | The required SQL pre-filter by goal/level is impossible | Add `goals` (ArrayField of `Focus`) and `levels` (ArrayField of `Level`) to `Exercise`, plus GIN indexes. Backfill `exercises.json` (proposal in Appendix A) and update `upsert_exercises`. **Done; no equipment field.** The catalog is bodyweight only, so v2 has no equipment filter. |
+| P2 | `exercises.json` uses `practice_zone: "climbing_wall"` (6 exercises: Limit Boulder, Hollow Body, Lock-Off, Dyno, Mantle, Heel Hook), which is in neither `PracticeZone` nor the Pydantic `PracticeZoneLiteral` | Content built from these exercises fails `ProgramDataValidator` | **Done.** `climbing_wall` is a data error. Replace **every** occurrence with `climbing_gym` in `exercises.json`, all 6 exercises included; no new choice. Program fixtures don't use it. `upsert_exercises` applies the fix on the next deploy. |
+| P3 | `Program` has no owner; `ProgramViewSet.get_queryset()` returns `is_public=True` only | A saved AI workout would be invisible at `/programs/{id}` | **Done.** Add `Program.owner` (FK User, null = catalog, `on_delete=CASCADE`) and `Program.source` (`catalog`/`ai`, default `catalog`). Queryset becomes `Q(is_public=True) \| Q(owner=request.user)`. |
+| P4 | `UserProgramSerializer.program` accepts any `Program` id | Once private programs exist, a user could enroll in someone else's | **Done.** Limit the field's queryset to `Q(is_public=True) \| Q(owner=request.user)`. `ProgramFiltersView` should apply the same filter. |
 | P5 | No `CACHES` setting, so DRF throttling uses per-process LocMemCache; prod runs `gunicorn --workers 2` | Layer 1 limits would really be 2× the configured value | **Done.** Use a shared `DatabaseCache` (no Redis in the stack) and run `createcachetable` in `entrypoint.sh`. |
 
 ---
@@ -353,13 +370,13 @@ The OpenAI client is always mocked at `apps/ai_coach/llm.py`; CI never calls the
 ## 11. Open decisions
 
 - **D1 — Demo accounts.** Proposal: generation allowed (quotas + global cap apply) and AI programs purged on the weekly reset. The alternative is `IsNotDemoUser` on `generate-program`, which hides the feature from recruiters using demo logins.
-- **D2 — Exercise metadata.** Appendix A is a proposal and must be validated. Only 20 exercises exist, and a narrow filter (e.g. beginner + climbing) can fall below the 4-exercise minimum.
+- **D2 — Exercise metadata.** Appendix A is applied in `exercises.json`, still open for review. Every goal × level combination currently has at least 4 exercises; a test (`apps/programs/tests/test_exercise_metadata.py`) fails if an edit drops one below that minimum.
 - **D3 — AI programs in `GET /programs/`.** Proposal: shown to their owner with an "AI" tag. The alternative is detail-only access, through the dashboard and history.
 - **D4 — Model & pricing.** Before implementation, check that `gpt-5.4-mini` is available on the account, what reasoning-effort values it accepts, and its current per-token prices.
 
 ---
 
-## Appendix A — proposed exercise metadata backfill (to validate, D2)
+## Appendix A — exercise metadata backfill (applied in `exercises.json`; review open, D2)
 
 GF = `general_fitness`, CP = `climbing_performance`; B/I/A = beginner/intermediate/advanced.
 
