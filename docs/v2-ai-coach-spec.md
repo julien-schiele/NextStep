@@ -1,6 +1,6 @@
 # v2 — AI Workout Generator ("AI Coach")
 
-Status: **in progress** (done: `AIUsageLog`, `TokenBudgetGuard`, credit-exhausted handling; see `backend/apps/ai_coach/README.md`) · Branch: `feat/v2-ai-coach` · Conventions: see `CLAUDE.md`
+Status: **in progress** (done: `AIUsageLog`, `TokenBudgetGuard`, credit-exhausted handling, L1 throttling + P5; see `backend/apps/ai_coach/README.md`) · Branch: `feat/v2-ai-coach` · Conventions: see `CLAUDE.md`
 
 ## 0. Summary
 
@@ -20,7 +20,7 @@ Non-goals for v2: chat or multi-turn coaching, editing a generated workout, stre
 | P2 | `exercises.json` uses `practice_zone: "climbing_wall"` (6 exercises: Limit Boulder, Hollow Body, Lock-Off, Dyno, Mantle, Heel Hook), which is in neither `PracticeZone` nor the Pydantic `PracticeZoneLiteral` | Content built from these exercises fails `ProgramDataValidator` | **Decided:** `climbing_wall` is a data error. Replace **every** occurrence with `climbing_gym` in `exercises.json`, all 6 exercises included; no new choice. Program fixtures don't use it. `upsert_exercises` applies the fix on the next deploy. |
 | P3 | `Program` has no owner; `ProgramViewSet.get_queryset()` returns `is_public=True` only | A saved AI workout would be invisible at `/programs/{id}` | **Decided:** Add `Program.owner` (FK User, null = catalog, `on_delete=CASCADE`) and `Program.source` (`catalog`/`ai`, default `catalog`). Queryset becomes `Q(is_public=True) \| Q(owner=request.user)`. |
 | P4 | `UserProgramSerializer.program` accepts any `Program` id | Once private programs exist, a user could enroll in someone else's | **Decided:** Limit the field's queryset to `Q(is_public=True) \| Q(owner=request.user)`. `ProgramFiltersView` should apply the same filter. |
-| P5 | No `CACHES` setting, so DRF throttling uses per-process LocMemCache; prod runs `gunicorn --workers 2` | Layer 1 limits would really be 2× the configured value | **Decided:** Use a shared `DatabaseCache` (no Redis in the stack) and run `createcachetable` in `entrypoint.sh`. |
+| P5 | No `CACHES` setting, so DRF throttling uses per-process LocMemCache; prod runs `gunicorn --workers 2` | Layer 1 limits would really be 2× the configured value | **Done.** Use a shared `DatabaseCache` (no Redis in the stack) and run `createcachetable` in `entrypoint.sh`. |
 
 ---
 
