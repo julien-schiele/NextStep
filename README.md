@@ -143,7 +143,27 @@ NextStep demonstrates how to:
 * Backend API: **complete and functional**
 * Swagger documentation: **available**
 * Frontend (Next.js): **complete and functional**
+* AI Coach (v2): generates a private workout from the bodyweight catalog with OpenAI, behind 4 layers of cost guardrails (see below)
 * Production-ready design, intentionally minimal in scope
+
+---
+
+## 🤖 AI Coach (v2)
+
+Logged-in users describe a goal, level, sessions per week, duration and constraints; the coach
+builds a program from **existing catalog exercises only** (the model sees short catalog keys,
+validated against the database) and the user saves it to *My programs* as a private program.
+
+Cost guardrails, in request order:
+1. DRF throttling: 5 requests/min and 10/hour per user.
+2. Global rolling-24h token cap (`AI_GLOBAL_DAILY_TOKEN_LIMIT`).
+3. Per-user rolling-24h quota (`AI_USER_DAILY_TOKEN_LIMIT`, `AI_USER_DAILY_MAX_GENERATIONS`); demo accounts have their own limits and pool.
+4. Prompt ≤ `AI_MAX_PROMPT_TOKENS` (counted with tiktoken) and output capped at `AI_MAX_OUTPUT_TOKENS`.
+
+The OpenAI account runs on prepaid credit; when it is exhausted the coach switches itself off
+for everyone and emails `ADMIN_EMAIL`. Every attempt is recorded in `AIUsageLog` (tokens, cost,
+status), never the prompt or the answer. Details: [`docs/v2-ai-coach-spec.md`](docs/v2-ai-coach-spec.md)
+and [`backend/apps/ai_coach/README.md`](backend/apps/ai_coach/README.md).
 
 ---
 
@@ -190,7 +210,19 @@ NEXT_SERVER_API_URL=http://django:8000/api
 # ── URLs ──────────────────────────────────────────────────────────────────────
 FE_HOST_URL=http://localhost:3000
 BE_HOST_URL=http://localhost:8000
+
+# ── AI Coach ──────────────────────────────────────────────────────────────────
+# Empty key = AI Coach disabled (503). All AI_* settings and their defaults:
+# see .env.example and backend/apps/ai_coach/README.md
+OPENAI_API_KEY=
+AI_MODEL_NAME=gpt-5.4-mini
+AI_GLOBAL_DAILY_TOKEN_LIMIT=50000
+AI_USER_DAILY_TOKEN_LIMIT=5000
+AI_USER_DAILY_MAX_GENERATIONS=3
 ```
+
+`.env.example` (dev) and `.env.prod.example` (prod) list every variable. Never commit the real
+`.env`, `.env.prod` or `.env.prod.local`: they hold secrets such as `OPENAI_API_KEY`.
 
 Then run:
 
@@ -198,7 +230,13 @@ Then run:
 docker-compose up --build
 ```
 
-API will be available via Swagger at [http://localhost:8000/swagger/](http://localhost:8000/swagger/)
+API will be available via Swagger at [http://localhost:8000/api/docs/](http://localhost:8000/api/docs/)
+
+### Deploying the AI Coach
+
+1. Add `OPENAI_API_KEY` (and any `AI_*` override) to `.env.prod` on the VPS; `ADMIN_EMAIL` and the email settings must work, they carry the "credit exhausted" alert.
+2. Push a `v*` tag: CI runs the tests, builds the images, and the VPS pulls them.
+3. On start, the backend entrypoint applies the migrations (`ai_coach`, `programs`) and creates the cache table used by throttling; the image already contains the tiktoken encoding, so no network access is needed for token counting.
 
 ---
 

@@ -104,6 +104,8 @@ jobs:
           BE_HOST_URL: http://localhost:8000
           NEXT_PUBLIC_API_URL: http://localhost:8000/api
           NEXT_SERVER_API_URL: http://localhost:8000/api
+          # AI Coach: empty key (the OpenAI client is mocked in tests, CI never calls the API)
+          OPENAI_API_KEY: ''
         run: python manage.py test --verbosity=2
 
   # ─────────────────────────────────────────────────────────────────────────
@@ -131,6 +133,10 @@ jobs:
       - name: Lint
         working-directory: frontend
         run: npm run lint
+
+      - name: Typecheck
+        working-directory: frontend
+        run: yarn typecheck
 
   # ─────────────────────────────────────────────────────────────────────────
   # JOB 4 — Build & push backend image to ghcr

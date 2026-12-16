@@ -28,7 +28,9 @@ services:
             - database
         env_file:
             - .env.prod.local
-        command: gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 120
+        # gthread: an AI Coach call waits on OpenAI for up to ~60 s (30 s timeout + 1 retry);
+        # threads keep the API responsive meanwhile instead of blocking a whole worker.
+        command: gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 2 --threads 4 --timeout 120
         networks:
             - nextstep_net
 
