@@ -1,6 +1,6 @@
 # v2 — AI Workout Generator ("AI Coach")
 
-Status: **in progress** (done: P1–P5, `AIUsageLog`, `TokenBudgetGuard`, credit-exhausted handling, L1 throttling; see `backend/apps/ai_coach/README.md`) · Branch: `feat/v2-ai-coach` · Conventions: see `CLAUDE.md`
+Status: **in progress** (done: P1–P5, `AIUsageLog`, `TokenBudgetGuard`, credit-exhausted handling, L1 throttling, `WorkoutGeneratorService` (grounding, prompts, schemas, OpenAI call, validation); see `backend/apps/ai_coach/README.md`) · Branch: `feat/v2-ai-coach` · Conventions: see `CLAUDE.md`
 
 ## Diagrams
 
@@ -148,18 +148,20 @@ Server-side checks after parsing: lengths and counts as above, `value` within 1�
 ### 4.4 Model call
 
 - SDK: `openai` (pinned in `requirements.txt`). A single module, `apps/ai_coach/llm.py`, wraps the call; views and tests never import `openai` directly.
-- Responses API with native Pydantic parsing:
+- Responses API with a strict JSON schema built from the Pydantic model (implemented in `llm.py`):
   ```python
   client = OpenAI(api_key=settings.OPENAI_API_KEY, timeout=settings.AI_REQUEST_TIMEOUT_S, max_retries=1)
-  resp = client.responses.parse(
+  resp = client.responses.create(
       model=settings.AI_MODEL_NAME,                 # default "gpt-5.4-mini"
       instructions=system_prompt, input=user_prompt,
-      text_format=AIWorkoutForThisRequest,          # dynamic model from 4.3
+      text={"format": type_to_text_format_param(AIWorkoutForThisRequest)},  # dynamic model from 4.3, strict
       max_output_tokens=settings.AI_MAX_OUTPUT_TOKENS,   # 1200 (Layer 4)
       reasoning={"effort": settings.AI_REASONING_EFFORT},
       store=False,
   )
+  AIWorkoutForThisRequest.model_validate_json(output_text)
   ```
+  Not `responses.parse()`: it validates inside the SDK, so a truncated or malformed answer raises before `resp.usage` can be read and the billed tokens would not be recorded.
   If Chat Completions is used instead: `client.chat.completions.parse(response_format=…, max_completion_tokens=1200)`. `max_tokens` is the deprecated name for the same cap.
 - Outcomes:
   - `resp.output_parsed` present → validate (4.2), then `success`.
@@ -322,7 +324,7 @@ New settings read from env in `core/settings.py`, also added to `.env.example`, 
 |---|---|---|
 | `OPENAI_API_KEY` | `""` | empty → AI disabled (503) |
 | `AI_MODEL_NAME` | `gpt-5.4-mini` | model id |
-| `AI_REASONING_EFFORT` | lowest the model supports | keeps reasoning inside the output cap |
+| `AI_REASONING_EFFORT` | `low` (empty → not sent) | keeps reasoning inside the output cap |
 | `AI_REQUEST_TIMEOUT_S` | `30` | under gunicorn `--timeout 120` |
 | `AI_GLOBAL_DAILY_TOKEN_LIMIT` | `50000` | L2 |
 | `AI_USER_DAILY_TOKEN_LIMIT` | `5000` | L3 |
