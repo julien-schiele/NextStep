@@ -1,6 +1,6 @@
 # v2 — AI Workout Generator ("AI Coach")
 
-Status: **in progress** (done: P1–P5, `AIUsageLog`, `TokenBudgetGuard`, credit-exhausted handling, L1 throttling, `WorkoutGeneratorService` (grounding, prompts, schemas, OpenAI call, validation), `AIProgramDraft` and the 3 endpoints; next: frontend; see `backend/apps/ai_coach/README.md`) · Branch: `feat/v2-ai-coach` · Conventions: see `CLAUDE.md`
+Status: **implemented** (backend, frontend, ops). Design overview: [`AI_FEATURE_SYNTHESIS.md`](AI_FEATURE_SYNTHESIS.md); technical reference: `backend/apps/ai_coach/README.md`; conventions: `CLAUDE.md`.
 
 ## Diagrams
 
@@ -15,7 +15,7 @@ PlantUML files in `backend/apps/ai_coach/specs/` (render with the `plantuml-serv
 | `activity_token_budget.puml` | `TokenBudgetGuard.reserve()` decision flow |
 | `state_ai_usage_log.puml` | `AIUsageLog.status` lifecycle and what counts as a generation |
 | `database_ai_coach.puml` | AI Coach tables and their links to `User`, `Program`, `Exercise`, `django_cache` |
-| `component_ai_coach.puml` | Components, implemented vs `<<planned>>` |
+| `component_ai_coach.puml` | Components, frontend to OpenAI |
 
 The global schema `backend/specs/database.puml` includes the v2 fields and `AIUsageLog`.
 
@@ -29,7 +29,7 @@ Non-goals for v2: chat or multi-turn coaching, editing a generated workout, stre
 
 ---
 
-## 1. Prerequisites found in the current code (must land first)
+## 1. Prerequisites found in the v1 code
 
 | # | Gap | Why it blocks v2 | Change |
 |---|---|---|---|
@@ -281,38 +281,30 @@ URLs: `apps/ai_coach/urls.py` mounted with `path("api/ai/", include("apps.ai_coa
 Follows the existing conventions in `CLAUDE.md` §5.
 
 **Route & data**
-- `app/[locale]/(app)/ai-coach/page.tsx`: server component wrapped in `protectedPage`.
-- It fetches `/ai/quota/`, `/programs/filters/` (level/focus labels) through `fetchFromServer`, then renders the client component.
+- `app/[locale]/(app)/ai-coach/page.tsx`: server component wrapped in `protectedPage`, linked from the header with `ProtectedLink`.
+- It fetches `/programs/filters/` (level/focus labels) and `/ai/quota/` through `fetchFromServer`, then renders `AiCoachClient`.
 
-**Components** (`features/ai-coach/components/`)
-- `AiCoachClient.tsx` (`"use client"`): state machine `form → generating → preview → saved`.
-- `AiQuotaCard.tsx`: `Card` showing generations left, a token bar and `resets_at` (formatted with `date-fns` as in `components/ui/date.tsx`). It disables generation when `can_generate` is false and shows the translated `blocking_reason`.
-- `AiGenerateForm.tsx`: `react-hook-form` with `select` for goal/level, number selects for sessions/cycles, `input` for notes (maxLength 200), and a `Button` with a loading state (a generation can take 10–20 s).
-- `AiWorkoutPreview.tsx`: reuses `ProgramRealisticSection` and `ProgramSessionsTimeline` from `features/programs/components/detail/`, plus `Tag` for focus axes. It has **Save** and **Regenerate** buttons; Regenerate is disabled when the quota is exhausted.
-- Layout uses `Stack size="xl"` and `Container` through the `(app)` layout.
-- Styling uses semantic tokens only (`bg-card`, `text-muted-foreground`, `bg-primary`), with dark mode via the existing `.dark` variables.
+**Components** (`features/ai-coach/`)
+- `AiCoachClient.tsx` (`"use client"`): owns the generation state (form, loading skeleton, error, preview) and scrolls the preview into view.
+- `hooks/useAiQuota.ts`: live quota, refreshed every 60 s, when the tab regains focus, after an error, and from the `quota` field of each generation response.
+- `AiQuotaCard.tsx`: generations left, a token bar (`role="progressbar"`, destructive color at ≥ 90%), `resets_at`, and the translated `blocking_reason`.
+- `AiCoachForm.tsx`: `react-hook-form` with selects for goal, level, sessions per week (1–4) and weeks (1–4), notes (≤ 200, live counter), a bodyweight-only hint, and a submit button with a loading state. Disabled when `can_generate` is false.
+- `AiGenerationError.tsx`: `role="alert"` card with a title and a hint per error `code`, plus the server's translated `detail`.
+- `AiProgramPreview.tsx`: tags (AI, level, focus axes, tokens used), name, coach rationale, then `ProgramRealisticSection` and `ProgramSessionsTimeline` reused from the program detail page. **Save** calls `save-program/`: 201 → toast and redirect to `/programs/{id}`; 409 → redirect to the program already saved; 410 → "draft expired" message. Generating again uses the form.
+- A disclaimer under the form: generated programs are suggestions, not professional advice.
 
-**Calls**
-- `fetchFromClient("/ai/generate-program/", locale, "POST", body)` and `fetchFromClient("/ai/save-program/", …)`.
-- On save success: `toast.success`, then `router.push("/programs/{id}")` from `@/i18n/navigation`.
-- On error: `toast.error((e as Error).message, { position: "bottom-center" })`, as in every existing component. `detail` is already translated by the backend, so the frontend never maps error codes.
-- On `e instanceof ApiError && e.status === 429` (L1, L2 or L3): re-fetch `GET /ai/quota/` and let `can_generate` / `blocking_reason` drive the disabled state. The three 429 cases don't need to be told apart client-side.
-- After each generation, the quota is refreshed from the response's `quota` field.
+**Errors**
+- `ApiError` carries `status`, `code` and the response body. The UI picks its title and hint from `code` (`errors.<CODE>` keys) and shows the backend's translated `detail`.
 
 **Saved programs**
-- `ProgramCard` and `ProgramHeader` show a `Tag` "AI" when `source === "ai"`.
-- Enrolling uses the existing `ProgramHistorySection` flow; nothing new is needed.
+- `ProgramCard` (list) and `ProgramHeader` (detail) show an "AI" tag when `source === "ai"`.
+- Enrolling uses the existing `ProgramHistorySection` flow.
 
 **i18n**
-- New namespace `AiCoachPage` (title, form labels, goal help, preview, save/regenerate, disclaimer, and one label per `blocking_reason` for the quota card) and the key `Header.ai_coach`. No `errors.*` keys: error messages come translated from the backend (project convention).
-- Keys go in **en, fr and es**. The spec targets `/en` and `/fr`, but routing serves `/es` as well and a missing key breaks that locale.
-- Backend `detail` strings use `gettext_lazy`, with `.po` entries for fr and es (`makemessages` / `compilemessages`).
-
-**Disclaimer**
-- The page shows the README disclaimer: generated workouts are not professional advice.
+- Namespace `AiCoachPage` (title, quota, form, errors, preview, disclaimer), `Header.ai_coach`, and `ProgramListPage.ai_badge` / `ai_badge_title`, in **en, fr and es**.
 
 **Types**
-- Run `yarn generate:types` after the backend lands, then add `types/api/ai/index.ts` aliases (`AiQuotaType`, `AiGenerateRequestType`, `AiGenerateResponseType`).
+- `yarn generate:types` regenerates `types/api/generated.ts`; aliases live in `types/api/ai/index.ts`.
 
 ---
 
@@ -334,6 +326,7 @@ New settings read from env in `core/settings.py`, also added to `.env.example`, 
 | `AI_MAX_CATALOG_EXERCISES` / `AI_MIN_CATALOG_EXERCISES` | `25` / `4` | grounding |
 | `AI_PRICE_INPUT_PER_1M_USD` / `AI_PRICE_OUTPUT_PER_1M_USD` | empty (optional) | Spend tracking only (`estimated_cost_usd`); no limit uses them. Unset → cost recorded as 0. **Decided:** the OpenAI account runs on prepaid credit without auto-recharge, so spend is already hard-capped by OpenAI. See `backend/apps/ai_coach/README.md`. |
 | `AI_DRAFT_TTL_HOURS` | `24` | draft expiry |
+| `AI_DEMO_USER_DAILY_TOKEN_LIMIT` / `AI_DEMO_USER_DAILY_MAX_GENERATIONS` / `AI_DEMO_GLOBAL_DAILY_TOKEN_LIMIT` | `100000` / `50` / `100000` | demo accounts (D1) |
 | `AI_CREDIT_EXHAUSTED_COOLDOWN_MINUTES` | `30` | how long the app stays disabled after OpenAI reports `insufficient_quota` before trying again (4.4) |
 
 New dependencies: `openai`, `tiktoken` (pinned).
@@ -355,30 +348,20 @@ The OpenAI client is always mocked at `apps/ai_coach/llm.py`; CI never calls the
 - **Usage log**: real usage replaces the reservation; cost uses the configured prices.
 - **Save**: creates a private program with `owner`, `source=ai`, `ai_` slug, a valid `content` and both translations. Second save → 409. Expired draft → 410.
 - **Quota endpoint**: counts and `resets_at` are correct, and the call creates no log row.
-- **Frontend**: `yarn lint` and `yarn typecheck` (CI only runs lint today; consider adding typecheck).
+- **Frontend**: `yarn lint` and `yarn typecheck`, both run in CI.
 
 ---
 
-## 10. Implementation plan (one PR per step, backend first)
+## 10. Decisions
 
-1. **Prerequisites**: P1–P5 (migrations, fixture backfill, queryset fixes, DatabaseCache), with tests for P3/P4.
-2. **`apps/ai_coach` core**: models + migration, settings, `quota.py` (L2/L3 + reservation), `throttles.py`, `prompt.py` (grounding + tiktoken L4), `schemas.py`, `llm.py`, `services.py`. Unit tests.
-3. **Endpoints**: serializers, views, URLs, error envelope, OpenAPI enums. API tests.
-4. **Frontend**: types, page, components, header link, i18n in en/fr/es, AI tag on program cards.
-5. **Ops**: env examples, Dockerfile tiktoken warm-up, `seed_demo_data` cleanup of demo AI programs, README/ARCHITECTURE note ("4-layer cost guardrails").
-
----
-
-## 11. Open decisions
-
-- **D1 — Demo accounts. Decided:** generation allowed, 50 generations / 24h per demo account, with separate token limits and a separate global pool (100,000 tokens per account and for the 3 accounts together, configurable) so demo usage never blocks real users. Their AI programs are purged by the full `seed_demo_data` run only (the nightly `--tracking-only` run keeps them).
-- **D2 — Exercise metadata.** Appendix A is applied in `exercises.json`, still open for review. Every goal × level combination currently has at least 4 exercises; a test (`apps/programs/tests/test_exercise_metadata.py`) fails if an edit drops one below that minimum.
-- **D3 — AI programs in `GET /programs/`.** Proposal: shown to their owner with an "AI" tag. The alternative is detail-only access, through the dashboard and history.
-- **D4 — Model & pricing.** Before implementation, check that `gpt-5.4-mini` is available on the account, what reasoning-effort values it accepts, and its current per-token prices.
+- **D1 — Demo accounts:** generation allowed, 50 generations / 24h per demo account, with separate token limits and a separate global pool (100,000 tokens per account and for the 3 accounts together, configurable) so demo usage never blocks real users. Their AI programs are purged by the full `seed_demo_data` run only (the nightly `--tracking-only` run keeps them).
+- **D2 — Exercise metadata:** Appendix A is applied in `exercises.json`. Every goal × level combination has at least 4 exercises; a test (`apps/programs/tests/test_exercise_metadata.py`) fails if an edit drops one below that minimum.
+- **D3 — AI programs in `GET /programs/`:** listed for their owner only, with an "AI" tag (list and detail).
+- **D4 — Model & pricing:** `gpt-5.4-mini` with reasoning effort `low`, checked on the account. Prices are optional settings used for cost tracking only (section 8).
 
 ---
 
-## Appendix A — exercise metadata backfill (applied in `exercises.json`; review open, D2)
+## Appendix A — exercise metadata backfill (applied in `exercises.json`, D2)
 
 GF = `general_fitness`, CP = `climbing_performance`; B/I/A = beginner/intermediate/advanced.
 

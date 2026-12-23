@@ -99,7 +99,8 @@ Two details worth noting:
 - Form with an explicit loading state, an error message and hint per error code (429 shows when
   the quota comes back), a preview that reuses the program detail components, a token badge,
   and save with redirect to the new program.
-- "AI" tag on generated programs in the list; translated in English, French and Spanish.
+- A disclaimer: generated programs are suggestions, not professional advice.
+- "AI" tag on generated programs, in the list and on the detail page; translated in English, French and Spanish.
 
 ## Testing
 
