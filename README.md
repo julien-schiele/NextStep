@@ -162,8 +162,11 @@ Cost guardrails, in request order:
 
 The OpenAI account runs on prepaid credit; when it is exhausted the coach switches itself off
 for everyone and emails `ADMIN_EMAIL`. Every attempt is recorded in `AIUsageLog` (tokens, cost,
-status), never the prompt or the answer. Details: [`docs/v2-ai-coach-spec.md`](docs/v2-ai-coach-spec.md)
-and [`backend/apps/ai_coach/README.md`](backend/apps/ai_coach/README.md).
+status), never the prompt or the answer.
+
+How it was designed and built, with diagrams: [`docs/AI_FEATURE_SYNTHESIS.md`](docs/AI_FEATURE_SYNTHESIS.md).
+Specification: [`docs/v2-ai-coach-spec.md`](docs/v2-ai-coach-spec.md); technical reference:
+[`apps/ai_coach/README.md`](https://github.com/julien-schiele/NextStep_BE/blob/main/apps/ai_coach/README.md) in the backend repo.
 
 ---
 
@@ -213,7 +216,7 @@ BE_HOST_URL=http://localhost:8000
 
 # ── AI Coach ──────────────────────────────────────────────────────────────────
 # Empty key = AI Coach disabled (503). All AI_* settings and their defaults:
-# see .env.example and backend/apps/ai_coach/README.md
+# see .env.example and docs/v2-ai-coach-spec.md
 OPENAI_API_KEY=
 AI_MODEL_NAME=gpt-5.4-mini
 AI_GLOBAL_DAILY_TOKEN_LIMIT=50000

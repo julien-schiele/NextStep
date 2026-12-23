@@ -1,0 +1,35 @@
+@startuml generation
+!theme plain
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam dpi 120
+autonumber
+
+actor User as U
+participant "Next.js" as FE
+participant "GenerateProgramView" as V
+participant "WorkoutGeneratorService" as S
+participant "TokenBudgetGuard" as G
+database "PostgreSQL" as DB
+participant "OpenAI" as O
+
+U -> FE : goal, level, size, notes
+FE -> V : POST /api/ai/generate-program/
+V -> V : auth (401) · L1 throttling (429)
+V -> S : generate()
+S -> DB : catalog = Exercise by goal AND level (≤ 25)
+S -> S : prompts with short keys E01…E25
+S -> G : reserve()
+G -> G : L4: prompt ≤ 1500 tokens
+G -> DB : advisory lock · L2 global · L3 user\nINSERT pending (worst case)
+S -> O : responses.create\nstrict schema, max_output_tokens=1200
+O --> S : JSON + usage
+S -> S : keys known? Exercise re-read from DB?\nbounds? ProgramDataValidator?
+S -> G : settle(real tokens, status)
+V -> DB : AIProgramDraft (24 h)
+V --> FE : 200 {draft_id, program, usage, quota}
+U -> FE : "Save to my programs"
+FE -> V : POST /api/ai/save-program/ {draft_id}
+V -> DB : private Program (owner, source=ai)
+V --> FE : 201 {program_id} → redirect
+@enduml
