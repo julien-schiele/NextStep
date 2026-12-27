@@ -60,7 +60,7 @@ Upgrades (15 → 18) are done with [`scripts/migrate-postgres-15-to-18.sh`](scri
 What would change at scale: a managed DB's in-place major upgrade, or logical replication to the new version for a near-zero-downtime switchover.
 
 ### AI Coach: synchronous call with 4 cost guardrails
-`POST /api/ai/generate-program/` calls OpenAI inside the request (timeout 30 s, one retry). Gunicorn runs threaded workers (`--workers 2 --threads 4`) so a slow generation doesn't block the rest of the API. Spend is bounded in layers: DRF throttling (5/min, 10/h per user), a global rolling-24h token cap, a per-user quota (tokens and generations), and prompt/output token caps; the OpenAI account is prepaid, which is the hard ceiling. `AIUsageLog` is the single source of truth for quotas (no Redis), with a Postgres advisory lock so concurrent requests can't overshoot. Prompts and completions are never stored or logged.
+`POST /api/ai/generate-program/` calls OpenAI inside the request (timeout 30 s, one retry). Gunicorn runs threaded workers (`--workers 2 --worker-class gthread --threads 4`) so a slow generation doesn't block the rest of the API. Spend is bounded in layers: DRF throttling (5/min, 10/h per user), a global rolling-24h token cap, a per-user quota (tokens and generations), and prompt/output token caps; the OpenAI account is prepaid, which is the hard ceiling. `AIUsageLog` is the single source of truth for quotas (no Redis), with a Postgres advisory lock so concurrent requests can't overshoot. Prompts and completions are never stored or logged.
 
 What would change at scale: generation would move to a background job with polling or streaming, and quotas to a dedicated rate-limiting store.
 
