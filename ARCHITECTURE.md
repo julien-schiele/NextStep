@@ -22,7 +22,7 @@ Caddy 2  (reverse proxy + automatic SSL via Let's Encrypt)
     ├── julien-schiele.dev                       → static portfolio
     └── status.julien-schiele.dev                → Uptime Kuma :3001
        ↑
-GitHub Actions  (push main → tests → SSH deploy)
+GitHub Actions  (v* tag → tests → images → SSH deploy)
 ```
 
 ---
@@ -132,15 +132,10 @@ The goal of this deployment is to demonstrate production-ready practices at an a
 ## Local Development
 
 ```bash
-git clone --recurse-submodules git@github.com:julien-schiele/nextstep.git
-cd nextstep
+git clone --recurse-submodules https://github.com/julien-schiele/NextStep.git
+cd NextStep
 cp .env.example .env
 docker compose up
-```
-
-Keep git tree clean using:
-```bash 
-git merge --no-ff develop -m "merge (develop): ..."
 ```
 
 

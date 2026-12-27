@@ -70,6 +70,7 @@ This mirrors real-world behavior and avoids brittle scheduling logic.
 * **Auth app:** UUID-based users, timestamped  
 * **Program app:** Programs + Exercises + translations  
 * **Tracking app:** UserProgram, UserProgramSession, UserProgramFeedback  
+* **AI Coach app (v2):** generates programs from the catalog, usage log and quotas  
 
 **Design principles:**
 
@@ -84,7 +85,9 @@ This mirrors real-world behavior and avoids brittle scheduling logic.
 
 * **Backend:** Django 5.2 + Django REST Framework  
 * **Auth:** JWT (SimpleJWT)  
-* **API:** REST with auto-generated OpenAPI / Swagger docs (drf-yasg)  
+* **API:** REST with auto-generated OpenAPI / Swagger docs (drf-spectacular)  
+* **Frontend:** Next.js (App Router), React, TypeScript, Tailwind CSS, next-intl (en/fr/es)  
+* **AI (v2):** OpenAI Responses API with strict structured outputs (Pydantic), tiktoken  
 * **Database:** PostgreSQL with JSONB-first design  
 * **Driver:** Psycopg 3  
 * **Infra:** Docker + Docker Compose  
@@ -105,7 +108,7 @@ Programs are structured JSON interpreted server-side:
   "sessions": [
     {
       "session": 1,
-      "focus": "fitness",
+      "focus": "general_fitness",
       "sequences": [
         [{ "exercise": "mobility", "value": 10 }],
         [{ "exercise": "push_up", "value": 10 }, { "exercise": "squat", "value": 15 }]
@@ -113,7 +116,7 @@ Programs are structured JSON interpreted server-side:
     },
     {
       "session": 2,
-      "focus": "climbing",
+      "focus": "climbing_performance",
       "sequences": [
         [{ "exercise": "easy_traverse", "value": 10 }],
         [{ "exercise": "basic_boulder", "value": 8 }]
@@ -122,7 +125,7 @@ Programs are structured JSON interpreted server-side:
   ],
   "repeat": { "cycles": 2, "progression": { "push_up": { "increment": 2, "per_cycle": 1 } } }
 }
-````
+```
 
 ---
 
@@ -178,68 +181,22 @@ Clone the repository with submodules
 git clone --recurse-submodules https://github.com/julien-schiele/NextStep.git
 cd NextStep
 ```
-Create a `.env` file at the root of the project:
+Create your `.env` from the example (every variable is documented there; never commit the real
+`.env`, `.env.prod` or `.env.prod.local`, they hold secrets such as `OPENAI_API_KEY`):
 
-```env
-# ── PgAdmin ──────────────────────────────────────────────────────────────────
-PGADMIN_DEFAULT_EMAIL=an_email
-PGADMIN_DEFAULT_PASSWORD=a_password
-
-# ── Database ──────────────────────────────────────────────────────────────────
-POSTGRES_DB=nextstep
-POSTGRES_USER=nextstep
-POSTGRES_PASSWORD=replace-with-strong-password
-DB_ENGINE=django.db.backends.postgresql
-DB_HOST=database
-DB_PORT=5432
-
-# ── Django ────────────────────────────────────────────────────────────────────
-DJANGO_SECRET_KEY=replace-with-generated-secret-key
-DJANGO_DEBUG=True
-DJANGO_ALLOWED_HOSTS=localhost,django,0.0.0.0
-
-# ── CORS / CSRF ───────────────────────────────────────────────────────────────
-CORS_ALLOWED_ORIGINS=http://localhost:3000
-CSRF_TRUSTED_ORIGINS=http://localhost:3000
-
-# ── Email ────────────────────────────────────────────────────────────
-EMAIL_HOST="smtp-server"
-EMAIL_PORT="1025"
-
-# ── Frontend ──────────────────────────────────────────────────────────────────
-NEXT_PUBLIC_API_URL=http://localhost:8000/api
-NEXT_SERVER_API_URL=http://django:8000/api
-
-# ── URLs ──────────────────────────────────────────────────────────────────────
-FE_HOST_URL=http://localhost:3000
-BE_HOST_URL=http://localhost:8000
-
-# ── AI Coach ──────────────────────────────────────────────────────────────────
-# Empty key = AI Coach disabled (503). All AI_* settings and their defaults:
-# see .env.example and docs/v2-ai-coach-spec.md
-OPENAI_API_KEY=
-AI_MODEL_NAME=gpt-5.4-mini
-AI_GLOBAL_DAILY_TOKEN_LIMIT=50000
-AI_USER_DAILY_TOKEN_LIMIT=5000
-AI_USER_DAILY_MAX_GENERATIONS=3
+```bash
+cp .env.example .env
 ```
 
-`.env.example` (dev) and `.env.prod.example` (prod) list every variable. Never commit the real
-`.env`, `.env.prod` or `.env.prod.local`: they hold secrets such as `OPENAI_API_KEY`.
+The AI Coach stays disabled (503) until `OPENAI_API_KEY` is set; the rest of the app works without it.
 
 Then run:
 
 ```bash
-docker-compose up --build
+docker compose up --build
 ```
 
 API will be available via Swagger at [http://localhost:8000/api/docs/](http://localhost:8000/api/docs/)
-
-### Deploying the AI Coach
-
-1. Add `OPENAI_API_KEY` (and any `AI_*` override) to `.env.prod` on the VPS; `ADMIN_EMAIL` and the email settings must work, they carry the "credit exhausted" alert.
-2. Push a `v*` tag: CI runs the tests, builds the images, and the VPS pulls them.
-3. On start, the backend entrypoint applies the migrations (`ai_coach`, `programs`) and creates the cache table used by throttling; the image already contains the tiktoken encoding, so no network access is needed for token counting.
 
 ---
 
