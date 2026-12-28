@@ -74,18 +74,20 @@ What would change at scale: tasks that could block the request cycle (email send
 ## CI/CD Pipeline
 
 ```
-create a tag
-    │
+pull request to develop / main
     ├── changes detected in backend/**  →  Django tests
-    ├── changes detected in frontend/** →  ESLint + TypeScript
-    │
-    └── if all relevant tests pass (or were skipped)
+    └── changes detected in frontend/** →  ESLint + TypeScript
+        (no image build, no deploy)
+
+v* tag
+    ├── Django tests + ESLint + TypeScript
+    └── if all pass
             ↓
-        Github action create new images
-        VPS pull images
+        GitHub Actions builds and pushes the images
+        VPS pulls them
 ```
 
-Path filtering ensures Django tests only run on backend changes, and frontend checks only run on frontend changes — keeping CI fast on partial commits.
+On pull requests, path filtering runs only the checks for the submodule that changed, keeping CI fast; a tag always runs every check before deploying.
 
 ---
 
