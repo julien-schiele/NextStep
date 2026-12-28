@@ -1,0 +1,42 @@
+@startuml data
+!theme plain
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam dpi 120
+hide methods
+hide empty members
+
+class User
+class Exercise {
+  + goals : Focus[]  <<new, GIN>>
+  + levels : Level[] <<new, GIN>>
+}
+class Program {
+  content : JSON workout
+  is_public
+  + owner : FK User  <<new>>
+  + source : catalog | ai  <<new>>
+}
+class AIUsageLog <<new>> {
+  prompt_tokens
+  completion_tokens
+  total_tokens
+  estimated_cost_usd
+  status
+  error_code
+  created_at
+}
+class AIProgramDraft <<new>> {
+  language
+  request_params
+  payload (validated content)
+  expires_at (+24 h)
+}
+
+User "0..1" <-- "*" AIUsageLog : SET_NULL
+User "1" <-- "*" AIProgramDraft : CASCADE
+AIUsageLog "1" <-- "0..1" AIProgramDraft
+AIProgramDraft "*" --> "0..1" Program : saved_program
+User "0..1" <-- "*" Program : owner
+Program ..> Exercise : slugs in content
+@enduml

@@ -8,6 +8,9 @@ on:
   push:
     tags:
       - 'v*'
+  # Pull requests run the tests only; images and deploy stay tag-only
+  pull_request:
+    branches: [develop, main]
 
 jobs:
 
@@ -68,7 +71,9 @@ jobs:
 
       - name: Install dependencies
         working-directory: backend
-        run: pip install -r requirements.txt
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends gettext
+          pip install -r requirements.txt
 
       - name: Run tests
         working-directory: backend
@@ -104,7 +109,13 @@ jobs:
           BE_HOST_URL: http://localhost:8000
           NEXT_PUBLIC_API_URL: http://localhost:8000/api
           NEXT_SERVER_API_URL: http://localhost:8000/api
-        run: python manage.py test --verbosity=2
+          # AI Coach: empty key (the OpenAI client is mocked in tests, CI never calls the API)
+          OPENAI_API_KEY: ''
+        # Compiled translations (.mo) are build artifacts, not in git: compile them as the
+        # container entrypoint does, so tests of translated messages see the real strings.
+        run: |
+          python manage.py compilemessages
+          python manage.py test --verbosity=2
 
   # ─────────────────────────────────────────────────────────────────────────
   # JOB 3 — Next.js lint
@@ -121,7 +132,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: npm
+          cache: yarn
           cache-dependency-path: frontend/yarn.lock
 
       - name: Install dependencies
@@ -132,13 +143,17 @@ jobs:
         working-directory: frontend
         run: npm run lint
 
+      - name: Typecheck
+        working-directory: frontend
+        run: yarn typecheck
+
   # ─────────────────────────────────────────────────────────────────────────
   # JOB 4 — Build & push backend image to ghcr
   # ─────────────────────────────────────────────────────────────────────────
   build-backend:
     needs: [changes, test-backend]
     if: |
-      always() &&
+      always() && startsWith(github.ref, 'refs/tags/') &&
       (needs.test-backend.result == 'success' || needs.test-backend.result == 'skipped') &&
       needs.test-backend.result != 'failure'
     runs-on: ubuntu-latest
@@ -172,7 +187,7 @@ jobs:
   build-frontend:
     needs: [changes, test-frontend]
     if: |
-      always() &&
+      always() && startsWith(github.ref, 'refs/tags/') &&
       (needs.test-frontend.result == 'success' || needs.test-frontend.result == 'skipped') &&
       needs.test-frontend.result != 'failure'
     runs-on: ubuntu-latest
@@ -207,7 +222,7 @@ jobs:
   deploy:
     needs: [changes, test-backend, test-frontend, build-backend, build-frontend]
     if: |
-      always() &&
+      always() && startsWith(github.ref, 'refs/tags/') &&
       (needs.test-backend.result    == 'success' || needs.test-backend.result    == 'skipped') &&
       (needs.test-frontend.result   == 'success' || needs.test-frontend.result   == 'skipped') &&
       (needs.build-backend.result   == 'success' || needs.build-backend.result   == 'skipped') &&

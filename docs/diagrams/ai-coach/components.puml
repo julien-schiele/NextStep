@@ -1,0 +1,40 @@
+@startuml components
+!theme plain
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam dpi 120
+skinparam componentStyle rectangle
+
+actor "Logged-in user" as U
+package "Next.js — /ai-coach" {
+  [AiCoachClient\nform · preview · live quota] as FE
+}
+package "Django — apps.ai_coach" {
+  [views.py\nquota · generate · save] as V
+  [throttles.py\nL1] as T
+  [services.py\nWorkoutGeneratorService] as SV
+  [token_budget.py\nTokenBudgetGuard\nL2 · L3 · L4] as G
+  [prompt.py\nSQL grounding] as P
+  [schemas.py\nstrict output schema] as SC
+  [llm.py\nonly OpenAI import] as L
+}
+package "Django — apps.programs (existing)" {
+  [Exercise\n+ goals / levels] as E
+  [Program\n+ owner / source\nProgramDataValidator] as PR
+}
+database "PostgreSQL\nAIUsageLog · AIProgramDraft" as DB
+cloud "OpenAI API\nprepaid credit" as O
+
+U --> FE
+FE --> V : /api/ai/* (JWT)
+V --> T
+V --> SV
+SV --> P
+P --> E
+SV --> G
+G --> DB
+SV --> SC
+SV --> L
+L --> O
+SV --> PR : validate, then save\nas a private Program
+@enduml

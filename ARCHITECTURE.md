@@ -22,7 +22,7 @@ Caddy 2  (reverse proxy + automatic SSL via Let's Encrypt)
     ├── julien-schiele.dev                       → static portfolio
     └── status.julien-schiele.dev                → Uptime Kuma :3001
        ↑
-GitHub Actions  (push main → tests → SSH deploy)
+GitHub Actions  (v* tag → tests → images → SSH deploy)
 ```
 
 ---
@@ -59,6 +59,11 @@ Upgrades (15 → 18) are done with [`scripts/migrate-postgres-15-to-18.sh`](scri
 
 What would change at scale: a managed DB's in-place major upgrade, or logical replication to the new version for a near-zero-downtime switchover.
 
+### AI Coach: synchronous call with 4 cost guardrails
+`POST /api/ai/generate-program/` calls OpenAI inside the request (timeout 30 s, one retry). Gunicorn runs threaded workers (`--workers 2 --worker-class gthread --threads 4`) so a slow generation doesn't block the rest of the API. Spend is bounded in layers: DRF throttling (5/min, 10/h per user), a global rolling-24h token cap, a per-user quota (tokens and generations), and prompt/output token caps; the OpenAI account is prepaid, which is the hard ceiling. `AIUsageLog` is the single source of truth for quotas (no Redis), with a Postgres advisory lock so concurrent requests can't overshoot. Prompts and completions are never stored or logged.
+
+What would change at scale: generation would move to a background job with polling or streaming, and quotas to a dedicated rate-limiting store.
+
 ### Synchronous tasks over async queue
 Currently, periodic tasks (demo data reset, backups) run as cron jobs on the VPS. No message queue or worker process.
 
@@ -69,18 +74,20 @@ What would change at scale: tasks that could block the request cycle (email send
 ## CI/CD Pipeline
 
 ```
-create a tag
-    │
+pull request to develop / main
     ├── changes detected in backend/**  →  Django tests
-    ├── changes detected in frontend/** →  ESLint
-    │
-    └── if all relevant tests pass (or were skipped)
+    └── changes detected in frontend/** →  ESLint + TypeScript
+        (no image build, no deploy)
+
+v* tag
+    ├── Django tests + ESLint + TypeScript
+    └── if all pass
             ↓
-        Github action create new images
-        VPS pull images
+        GitHub Actions builds and pushes the images
+        VPS pulls them
 ```
 
-Path filtering ensures Django tests only run on backend changes, and frontend checks only run on frontend changes — keeping CI fast on partial commits.
+On pull requests, path filtering runs only the checks for the submodule that changed, keeping CI fast; a tag always runs every check before deploying.
 
 ---
 
@@ -93,6 +100,7 @@ Path filtering ensures Django tests only run on backend changes, and frontend ch
 - `DEBUG=False` enforced via environment variable
 - Cookies: `"AUTH_COOKIE_SECURE": not DEBUG`
 - Demo accounts blocked from write actions via a dedicated DRF permission (`IsNotDemoUser`)
+- AI Coach: authenticated only, per-user throttling and quotas, model output restricted to catalog exercises and re-validated server-side, AI programs private to their owner; `OPENAI_API_KEY` only in `.env.prod`
 - Root SSH login disabled on the VPS
 
 ---
@@ -126,15 +134,10 @@ The goal of this deployment is to demonstrate production-ready practices at an a
 ## Local Development
 
 ```bash
-git clone --recurse-submodules git@github.com:julien-schiele/nextstep.git
-cd nextstep
+git clone --recurse-submodules https://github.com/julien-schiele/NextStep.git
+cd NextStep
 cp .env.example .env
 docker compose up
-```
-
-Keep git tree clean using:
-```bash 
-git merge --no-ff develop -m "merge (develop): ..."
 ```
 
 
