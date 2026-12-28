@@ -71,7 +71,9 @@ jobs:
 
       - name: Install dependencies
         working-directory: backend
-        run: pip install -r requirements.txt
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends gettext
+          pip install -r requirements.txt
 
       - name: Run tests
         working-directory: backend
@@ -109,7 +111,11 @@ jobs:
           NEXT_SERVER_API_URL: http://localhost:8000/api
           # AI Coach: empty key (the OpenAI client is mocked in tests, CI never calls the API)
           OPENAI_API_KEY: ''
-        run: python manage.py test --verbosity=2
+        # Compiled translations (.mo) are build artifacts, not in git: compile them as the
+        # container entrypoint does, so tests of translated messages see the real strings.
+        run: |
+          python manage.py compilemessages
+          python manage.py test --verbosity=2
 
   # ─────────────────────────────────────────────────────────────────────────
   # JOB 3 — Next.js lint
