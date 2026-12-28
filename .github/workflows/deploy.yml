@@ -246,3 +246,19 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           key:      ${{ secrets.VPS_SSH_PRIVATE_KEY }}
           script: deploy nextstep
+
+      # A green SSH step only means the script ran: check that the new
+      # containers actually serve the API and the frontend.
+      - name: Smoke test
+        env:
+          SITE_URL: https://nextstep.julien-schiele.dev
+        run: |
+          for path in /api/health/ /en; do
+            for attempt in $(seq 1 18); do
+              code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$SITE_URL$path" || true)
+              [ "$code" = "200" ] && echo "$path: 200" && continue 2
+              sleep 10
+            done
+            echo "::error::$path returned $code after 3 minutes"
+            exit 1
+          done
