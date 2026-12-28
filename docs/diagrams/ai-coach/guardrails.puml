@@ -1,0 +1,33 @@
+@startuml guardrails
+!theme plain
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam dpi 120
+
+start
+if (L1: ≤ 5/min and ≤ 10/h per user?) then (no)
+  :429 THROTTLED;
+  stop
+endif
+if (Coach enabled?\n(key set, credit not exhausted)) then (no)
+  :503 AI_DISABLED;
+  stop
+endif
+if (L4: prompt ≤ 1500 tokens?) then (no)
+  :400 PROMPT_TOO_LARGE;
+  stop
+endif
+:Postgres advisory lock;
+if (L2: app tokens (24 h) + reservation ≤ 50k?) then (no)
+  :429 GLOBAL_DAILY_CAP_REACHED;
+  stop
+elseif (L3: user < 5k tokens and < 3 generations (24 h)?) then (no)
+  :429 USER_QUOTA_EXCEEDED;
+  stop
+else (ok)
+  :Reserve: pending row\n(prompt + 1200 output);
+endif
+:Release lock, call OpenAI\n(L4: max_output_tokens = 1200);
+:Settle the row with real usage;
+stop
+@enduml

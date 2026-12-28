@@ -70,6 +70,7 @@ This mirrors real-world behavior and avoids brittle scheduling logic.
 * **Auth app:** UUID-based users, timestamped  
 * **Program app:** Programs + Exercises + translations  
 * **Tracking app:** UserProgram, UserProgramSession, UserProgramFeedback  
+* **AI Coach app (v2):** generates programs from the catalog, usage log and quotas  
 
 **Design principles:**
 
@@ -84,7 +85,9 @@ This mirrors real-world behavior and avoids brittle scheduling logic.
 
 * **Backend:** Django 5.2 + Django REST Framework  
 * **Auth:** JWT (SimpleJWT)  
-* **API:** REST with auto-generated OpenAPI / Swagger docs (drf-yasg)  
+* **API:** REST with auto-generated OpenAPI / Swagger docs (drf-spectacular)  
+* **Frontend:** Next.js (App Router), React, TypeScript, Tailwind CSS, next-intl (en/fr/es)  
+* **AI (v2):** OpenAI Responses API with strict structured outputs (Pydantic), tiktoken  
 * **Database:** PostgreSQL with JSONB-first design  
 * **Driver:** Psycopg 3  
 * **Infra:** Docker + Docker Compose  
@@ -105,7 +108,7 @@ Programs are structured JSON interpreted server-side:
   "sessions": [
     {
       "session": 1,
-      "focus": "fitness",
+      "focus": "general_fitness",
       "sequences": [
         [{ "exercise": "mobility", "value": 10 }],
         [{ "exercise": "push_up", "value": 10 }, { "exercise": "squat", "value": 15 }]
@@ -113,7 +116,7 @@ Programs are structured JSON interpreted server-side:
     },
     {
       "session": 2,
-      "focus": "climbing",
+      "focus": "climbing_performance",
       "sequences": [
         [{ "exercise": "easy_traverse", "value": 10 }],
         [{ "exercise": "basic_boulder", "value": 8 }]
@@ -122,7 +125,7 @@ Programs are structured JSON interpreted server-side:
   ],
   "repeat": { "cycles": 2, "progression": { "push_up": { "increment": 2, "per_cycle": 1 } } }
 }
-````
+```
 
 ---
 
@@ -143,7 +146,30 @@ NextStep demonstrates how to:
 * Backend API: **complete and functional**
 * Swagger documentation: **available**
 * Frontend (Next.js): **complete and functional**
+* AI Coach (v2): generates a private workout from the bodyweight catalog with OpenAI, behind 4 layers of cost guardrails (see below)
 * Production-ready design, intentionally minimal in scope
+
+---
+
+## 🤖 AI Coach (v2)
+
+Logged-in users describe a goal, level, sessions per week, duration and constraints; the coach
+builds a program from **existing catalog exercises only** (the model sees short catalog keys,
+validated against the database) and the user saves it to *My programs* as a private program.
+
+Cost guardrails, in request order:
+1. DRF throttling: 5 requests/min and 10/hour per user.
+2. Global rolling-24h token cap (`AI_GLOBAL_DAILY_TOKEN_LIMIT`).
+3. Per-user rolling-24h quota (`AI_USER_DAILY_TOKEN_LIMIT`, `AI_USER_DAILY_MAX_GENERATIONS`); demo accounts have their own limits and pool.
+4. Prompt ≤ `AI_MAX_PROMPT_TOKENS` (counted with tiktoken) and output capped at `AI_MAX_OUTPUT_TOKENS`.
+
+The OpenAI account runs on prepaid credit; when it is exhausted the coach switches itself off
+for everyone and emails `ADMIN_EMAIL`. Every attempt is recorded in `AIUsageLog` (tokens, cost,
+status), never the prompt or the answer.
+
+How it was designed and built, with diagrams: [`docs/AI_FEATURE_SYNTHESIS.md`](docs/AI_FEATURE_SYNTHESIS.md).
+Specification: [`docs/v2-ai-coach-spec.md`](docs/v2-ai-coach-spec.md); technical reference:
+[`apps/ai_coach/README.md`](https://github.com/julien-schiele/NextStep_BE/blob/main/apps/ai_coach/README.md) in the backend repo.
 
 ---
 
@@ -155,50 +181,22 @@ Clone the repository with submodules
 git clone --recurse-submodules https://github.com/julien-schiele/NextStep.git
 cd NextStep
 ```
-Create a `.env` file at the root of the project:
+Create your `.env` from the example (every variable is documented there; never commit the real
+`.env`, `.env.prod` or `.env.prod.local`, they hold secrets such as `OPENAI_API_KEY`):
 
-```env
-# ── PgAdmin ──────────────────────────────────────────────────────────────────
-PGADMIN_DEFAULT_EMAIL=an_email
-PGADMIN_DEFAULT_PASSWORD=a_password
-
-# ── Database ──────────────────────────────────────────────────────────────────
-POSTGRES_DB=nextstep
-POSTGRES_USER=nextstep
-POSTGRES_PASSWORD=replace-with-strong-password
-DB_ENGINE=django.db.backends.postgresql
-DB_HOST=database
-DB_PORT=5432
-
-# ── Django ────────────────────────────────────────────────────────────────────
-DJANGO_SECRET_KEY=replace-with-generated-secret-key
-DJANGO_DEBUG=True
-DJANGO_ALLOWED_HOSTS=localhost,django,0.0.0.0
-
-# ── CORS / CSRF ───────────────────────────────────────────────────────────────
-CORS_ALLOWED_ORIGINS=http://localhost:3000
-CSRF_TRUSTED_ORIGINS=http://localhost:3000
-
-# ── Email ────────────────────────────────────────────────────────────
-EMAIL_HOST="smtp-server"
-EMAIL_PORT="1025"
-
-# ── Frontend ──────────────────────────────────────────────────────────────────
-NEXT_PUBLIC_API_URL=http://localhost:8000/api
-NEXT_SERVER_API_URL=http://django:8000/api
-
-# ── URLs ──────────────────────────────────────────────────────────────────────
-FE_HOST_URL=http://localhost:3000
-BE_HOST_URL=http://localhost:8000
+```bash
+cp .env.example .env
 ```
+
+The AI Coach stays disabled (503) until `OPENAI_API_KEY` is set; the rest of the app works without it.
 
 Then run:
 
 ```bash
-docker-compose up --build
+docker compose up --build
 ```
 
-API will be available via Swagger at [http://localhost:8000/swagger/](http://localhost:8000/swagger/)
+API will be available via Swagger at [http://localhost:8000/api/docs/](http://localhost:8000/api/docs/)
 
 ---
 
